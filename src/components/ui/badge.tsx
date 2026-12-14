@@ -187,7 +187,7 @@ const badgeVariants = cva(
   },
 );
 
-export interface BadgeProps
+interface BadgeProps
   extends
     Omit<useRender.ComponentProps<"span">, "color">,
     VariantProps<typeof badgeVariants> {}
@@ -218,4 +218,4 @@ function Badge({
   });
 }
 
-export { Badge, badgeVariants };
+export { Badge };
