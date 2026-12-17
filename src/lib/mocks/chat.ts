@@ -100,6 +100,45 @@ function plan(text: string, s: MockSession): Plan {
       action: "reply",
     };
   }
+  // Test turns for reading aloud: a reply with marks, and a line of symbols,
+  // that are not spoken; a reply long enough to interrupt; a draft withdrawn
+  // while it is being read.
+  if (t.includes("read-aloud-test")) {
+    return {
+      phases: [{ phase: "thinking" }],
+      reply: [
+        "**Roaming** is [switched on](/help#roaming) in the app. It costs £1.50 a day, e.g. in Japan.",
+        "",
+        "- First, open *Settings*.",
+        "- Then choose `Roaming`.",
+        "",
+        "→ ✓",
+      ].join("\n"),
+      action: "reply",
+    };
+  }
+  if (t.includes("long-aloud-test")) {
+    return {
+      phases: [{ phase: "thinking" }],
+      reply: [
+        "This is the first of five sentences, each long enough to take a while to read.",
+        "This is the second of five sentences, each long enough to take a while to read.",
+        "This is the third of five sentences, each long enough to take a while to read.",
+        "This is the fourth of five sentences, each long enough to take a while to read.",
+        "This is the fifth of five sentences, each long enough to take a while to read.",
+      ].join(" "),
+      action: "reply",
+    };
+  }
+  if (t.includes("withdrawn-aloud-test")) {
+    return {
+      phases: [{ phase: "thinking" }],
+      draft:
+        "The first draft sentence is a long one, so that it is still being read aloud when the whole draft is withdrawn. Draft sentence two. Draft sentence three. Draft sentence four.",
+      reply: "The answer was written again. This is the reply that stands.",
+      action: "reply",
+    };
+  }
   if (t.includes("refuse-test")) {
     if (!s.verified) return { phases: [{ phase: "thinking" }], reply: VERIFY_ASK, action: "reply" };
     return {

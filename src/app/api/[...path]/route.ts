@@ -10,6 +10,15 @@ import {
 } from "@/lib/mocks/chat";
 import { MOCK_ADMIN } from "@/lib/mocks/admin";
 import { conversations, customers, stats, summarise } from "@/lib/mocks/data";
+import {
+  MOCK_SLOW_MS,
+  MOCK_VOICE_COOKIE,
+  mockSpeak,
+  mockTranscribe,
+  mockVoiceMode,
+  mockVoiceStatus,
+} from "@/lib/mocks/voice";
+import { MAX_AUDIO_BYTES } from "@/lib/voice/limits";
 import { NextResponse, type NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +49,38 @@ async function body<T>(req: NextRequest): Promise<Partial<T>> {
   }
 }
 
+// Voice answers are never to be kept by the browser or anything between.
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function voiceMode(req: NextRequest) {
+  return mockVoiceMode(req.cookies.get(MOCK_VOICE_COOKIE)?.value);
+}
+
+async function voiceRoute(req: NextRequest, sessionId: string, route: string) {
+  if (route === "transcribe") {
+    // The body is the recording itself. Too long a body is refused unread.
+    const tooLarge = Number(req.headers.get("content-length") ?? 0) > MAX_AUDIO_BYTES;
+    const recording = tooLarge
+      ? new Uint8Array(MAX_AUDIO_BYTES + 1)
+      : new Uint8Array(await req.arrayBuffer());
+    const mode = voiceMode(req);
+    const result = mockTranscribe(mode, sessionId, req.headers.get("content-type"), recording);
+    if (mode === "slow") await new Promise((done) => setTimeout(done, MOCK_SLOW_MS));
+    return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
+  }
+  if (route === "speak") {
+    const { text } = await body<{ text: unknown }>(req);
+    const result = mockSpeak(voiceMode(req), sessionId, text);
+    if (result.status !== 200) {
+      return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });
+    }
+    return new Response(result.body, {
+      headers: { ...NO_STORE, "Content-Type": "audio/wav" },
+    });
+  }
+  return notFound();
+}
+
 export async function GET(req: NextRequest, ctx: Ctx) {
   if (!MOCKS) return notFound();
   const path = (await ctx.params).path;
@@ -48,6 +89,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (area === "chat" && resource === "sessions" && id && path.length === 3) {
     const s = getMockSession(id);
     return s ? NextResponse.json(s) : notFound();
+  }
+
+  if (area === "voice" && path.length === 1) {
+    return NextResponse.json(mockVoiceStatus(voiceMode(req)), { headers: NO_STORE });
   }
 
   if (area !== "admin") return notFound();
@@ -136,6 +181,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         },
       });
     }
+    if (sub === "voice" && cid && path.length === 5) return voiceRoute(req, id, cid);
     if (sub === "confirmations" && cid) {
       const { approve } = await body<{ approve: boolean }>(req);
       const result = decideMock(id, cid, approve === true);

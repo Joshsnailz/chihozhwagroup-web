@@ -3,14 +3,20 @@
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { AlertIcon, RegenerateIcon, XIcon } from "@/icons";
+import { AlertIcon, RegenerateIcon, SpeakerIcon, SpeakerOffIcon, XIcon } from "@/icons";
+import type { VoiceStatus } from "@/lib/api/types";
+import { getVoiceStatus } from "@/lib/api/voice";
+import { DEFAULT_MAX_AUDIO_SECONDS, DEFAULT_MAX_SPEAK_CHARACTERS } from "@/lib/voice/limits";
+import { cn } from "@/utils";
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmationCard, HandOverCard } from "./cards";
-import { Composer, QuickReplies } from "./composer";
+import { Composer, MAX_LENGTH, QuickReplies } from "./composer";
 import { MessageBubble } from "./message-bubble";
 import { StatusLine, phaseText } from "./status-line";
 import type { ChatController } from "./use-chat";
+import { useReadAloud } from "./use-read-aloud";
+import { canRecord, useVoiceInput } from "./use-voice-input";
 
 export const QUICK_REPLIES = [
   "Check my bill",
@@ -29,6 +35,62 @@ export function ChatPanel({
   const { state, send, retry, decide, restart, start } = chat;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [stickToBottom, setStickToBottom] = useState(true);
+  const [draft, setDraft] = useState("");
+
+  // What the API can do with voice, asked once each time the chat opens.
+  // Until it answers, and if it does not, the chat is typing only.
+  const [voice, setVoice] = useState<VoiceStatus | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    getVoiceStatus(controller.signal)
+      .then((status) => setVoice(status))
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  const [recordable] = useState(canRecord);
+  // Set when a voice route answers that voice is not set up: the microphone
+  // and the read-aloud switch then stay away until the chat is opened again.
+  const [voiceGone, setVoiceGone] = useState(false);
+  const onUnavailable = useCallback(() => setVoiceGone(true), []);
+  // Each half stands on its own flag: one can work without the other.
+  const canListen = Boolean(voice?.speech_to_text) && recordable && !voiceGone;
+  const canSpeak = Boolean(voice?.text_to_speech) && !voiceGone;
+
+  const readAloud = useReadAloud({
+    available: canSpeak,
+    sessionId: state.sessionId,
+    messages: state.messages,
+    maxCharacters: voice?.max_speak_characters || DEFAULT_MAX_SPEAK_CHARACTERS,
+    onUnavailable,
+  });
+
+  // The words go into the message box, after anything already typed, for the
+  // customer to read, correct and send.
+  const onTranscript = useCallback(
+    (text: string) => {
+      setDraft((typed) => (typed.trim() ? `${typed.trimEnd()} ${text}` : text).slice(0, MAX_LENGTH));
+      inputRef.current?.focus();
+    },
+    [inputRef],
+  );
+  // The microphone is offered only while the conversation takes messages.
+  const voiceControls = canListen && state.status === "ready";
+  const voiceInput = useVoiceInput({
+    available: voiceControls,
+    sessionId: state.sessionId,
+    maxSeconds: voice?.max_audio_seconds || DEFAULT_MAX_AUDIO_SECONDS,
+    onTranscript,
+    // Speaking over a reply stops it being read.
+    onStart: readAloud.stop,
+    onUnavailable,
+  });
+
+  const submit = (text: string) => {
+    setStickToBottom(true);
+    voiceInput.dismiss();
+    readAloud.wake();
+    void send(text);
+  };
 
   const last = state.messages[state.messages.length - 1];
   const showStatus =
@@ -39,12 +101,19 @@ export function ChatPanel({
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom) el.scrollTop = el.scrollHeight;
-  }, [state.messages, state.phase, stickToBottom]);
+  }, [state.messages, state.phase, voiceInput.notice, stickToBottom]);
 
   // Text for screen readers: whole replies and the current step, not each token.
   const announcement = (() => {
+    if (voiceInput.state === "recording") {
+      return "Recording. Press the microphone button again when you have finished.";
+    }
+    if (voiceInput.state === "transcribing") {
+      return "Turning your recording into text. This can take a while.";
+    }
     if (state.error) return state.error;
     if (state.busy && state.phase) return phaseText(state.phase, state.phaseTeam);
+    if (voiceInput.heard) return "Your words are in the message box. Check them, then send.";
     if (last?.role === "agent" && !last.streaming) return `Support said: ${last.text}`;
     return "";
   })();
@@ -62,6 +131,24 @@ export function ChatPanel({
             {state.verified ? "Online · details checked" : "Online · we usually reply in seconds"}
           </Dialog.Description>
         </div>
+        {canSpeak && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Read replies aloud"
+            aria-pressed={readAloud.enabled}
+            title="Read replies aloud"
+            onClick={() => readAloud.setEnabled(!readAloud.enabled)}
+            data-testid="read-aloud-toggle"
+            data-speaking={readAloud.speaking ? "true" : undefined}
+            className={cn(
+              "text-gray-500",
+              readAloud.enabled && "bg-brand-50 text-brand-600 hover:bg-brand-100 hover:text-brand-700",
+            )}
+          >
+            {readAloud.enabled ? <SpeakerIcon className="size-4" /> : <SpeakerOffIcon className="size-4" />}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -133,19 +220,47 @@ export function ChatPanel({
             </div>
           </div>
         )}
+
+        {voiceInput.notice && state.status === "ready" && (
+          <div
+            role={voiceInput.notice.tone === "error" ? "alert" : "status"}
+            className={cn(
+              "mt-3 flex items-start gap-2 rounded-xl border p-3 text-sm",
+              voiceInput.notice.tone === "error"
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-gray-200 bg-gray-50 text-gray-700",
+            )}
+            data-testid="voice-notice"
+            data-tone={voiceInput.notice.tone}
+          >
+            <AlertIcon className="mt-0.5 size-4 shrink-0" />
+            <p className="flex-1">{voiceInput.notice.text}</p>
+          </div>
+        )}
       </div>
 
       {state.status === "ready" && !customerHasSpoken && (
-        <QuickReplies options={QUICK_REPLIES} disabled={state.busy} onPick={(text) => void send(text)} />
+        <QuickReplies options={QUICK_REPLIES} disabled={state.busy} onPick={submit} />
       )}
 
       <Composer
         inputRef={inputRef}
         disabled={state.status !== "ready" || state.busy}
-        onSend={(text) => {
-          setStickToBottom(true);
-          void send(text);
-        }}
+        value={draft}
+        onValueChange={setDraft}
+        onSend={submit}
+        voice={
+          voiceControls
+            ? {
+                state: voiceInput.state,
+                seconds: voiceInput.seconds,
+                maxSeconds: voiceInput.limit,
+                onStart: () => void voiceInput.start(),
+                onStop: voiceInput.stop,
+                onCancel: voiceInput.cancel,
+              }
+            : undefined
+        }
       />
       <p className="bg-white px-4 pb-2 text-center text-[11px] text-gray-400">
         Replies are written by an automated assistant and may contain mistakes.
