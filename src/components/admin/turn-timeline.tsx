@@ -7,6 +7,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import {
+  CheckIcon,
   ChevronDownIcon,
   GearIcon,
   SearchIcon,
@@ -26,6 +27,7 @@ const KIND: Record<StepKind, { label: string; icon: React.ReactNode; tone: strin
   tool: { label: "Tool call", icon: <GearIcon />, tone: "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400" },
   identity: { label: "Identity check", icon: <UserIcon />, tone: "bg-gray-100 text-gray-700 dark:bg-white/5 dark:text-gray-300" },
   hand_off: { label: "Hand-over", icon: <UsersIcon />, tone: "bg-green-50 text-green-600 dark:bg-green-500/15 dark:text-green-400" },
+  check: { label: "Reply check", icon: <CheckIcon />, tone: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400" },
 };
 
 const asRecord = (v: unknown): Record<string, unknown> =>
@@ -79,6 +81,8 @@ function summary(step: Step): string {
       return res.verified === true ? "Matched" : res.verified === false ? "Did not match" : "";
     case "hand_off":
       return String(res.handed_to ?? req.team ?? "");
+    case "check":
+      return String(res.problem ?? step.status ?? "");
   }
 }
 

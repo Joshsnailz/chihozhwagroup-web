@@ -5,7 +5,9 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { ChatPanel } from "./chat-panel";
 import { onOpenChat } from "./open-chat";
+import { unlockSpeech } from "./speech-queue";
 import { useChat } from "./use-chat";
+import { readAloudRemembered } from "./use-read-aloud";
 
 /**
  * The chat bubble in the bottom-right corner and the chat window it opens.
@@ -30,6 +32,9 @@ export function ChatWidget() {
   useEffect(
     () =>
       onOpenChat((prompt) => {
+        // The dialog is not mounted yet, so its player does not exist on this
+        // click. Unlock the element the player will use, or the reply is silent.
+        if (prompt && readAloudRemembered()) unlockSpeech();
         setOpen(true);
         void start();
         if (prompt) {
@@ -56,13 +61,15 @@ export function ChatWidget() {
         data-testid="chat-launcher"
       >
         {open ? <XIcon className="size-6" /> : <ChatIcon className="size-6" />}
-        <span className="hidden sm:inline">{open ? "Close" : "Chat with us"}</span>
+        <span className="hidden sm:inline">
+          {open ? "Close" : "Chat with us"}
+        </span>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-gray-900/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 max-sm:bg-transparent" />
         <Dialog.Popup
           initialFocus={inputRef}
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white outline-none transition duration-150 data-ending-style:translate-y-3 data-ending-style:opacity-0 data-starting-style:translate-y-3 data-starting-style:opacity-0 sm:inset-auto sm:end-6 sm:bottom-24 sm:h-[min(640px,calc(100dvh-8rem))] sm:w-[400px] sm:rounded-2xl sm:border sm:border-gray-200 sm:shadow-theme-xl"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white transition duration-150 outline-none data-ending-style:translate-y-3 data-ending-style:opacity-0 data-starting-style:translate-y-3 data-starting-style:opacity-0 sm:inset-auto sm:end-6 sm:bottom-24 sm:h-[min(640px,calc(100dvh-8rem))] sm:w-[400px] sm:rounded-2xl sm:border sm:border-gray-200 sm:shadow-theme-xl"
           data-testid="chat-dialog"
         >
           <ChatPanel chat={chat} inputRef={inputRef} />

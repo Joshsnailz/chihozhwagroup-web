@@ -73,6 +73,23 @@ export interface SessionResponse {
   pending: PendingConfirmation[];
 }
 
+// ---------- Voice ----------
+
+/** What `GET /api/voice` says the API can do. */
+export interface VoiceStatus {
+  available: boolean;
+  speech_to_text: boolean;
+  text_to_speech: boolean;
+  max_audio_seconds: number;
+  max_speak_characters: number;
+}
+
+export interface Transcript {
+  /** Empty when nothing was heard. */
+  text: string;
+  seconds: number;
+}
+
 // ---------- Admin ----------
 
 export interface AdminUser {
@@ -126,7 +143,7 @@ export interface Flag {
   explanation: string;
 }
 
-export type StepKind = "model" | "search" | "tool" | "identity" | "hand_off";
+export type StepKind = "model" | "search" | "tool" | "identity" | "hand_off" | "check";
 
 export interface Step {
   step: number;
