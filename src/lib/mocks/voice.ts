@@ -87,7 +87,7 @@ export function audioType(contentType: string | null) {
   );
 }
 
-/** True when the bytes start as a WebM, MP4, Ogg, WAV, FLAC or MP3 file does. */
+/** True when the bytes start as a file the back end reads does: WebM, MP4, Ogg or WAV. */
 export function looksLikeAudio(bytes: Uint8Array) {
   const starts = (at: number, ...codes: number[]) =>
     codes.every((code, i) => bytes[at + i] === code);
@@ -95,10 +95,7 @@ export function looksLikeAudio(bytes: Uint8Array) {
     starts(0, 0x1a, 0x45, 0xdf, 0xa3) || // WebM
     starts(4, 0x66, 0x74, 0x79, 0x70) || // MP4: "ftyp"
     starts(0, 0x4f, 0x67, 0x67, 0x53) || // "OggS"
-    starts(0, 0x52, 0x49, 0x46, 0x46) || // "RIFF"
-    starts(0, 0x66, 0x4c, 0x61, 0x43) || // "fLaC"
-    starts(0, 0x49, 0x44, 0x33) || // "ID3"
-    (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) // MP3 frame
+    (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x41, 0x56, 0x45)) // "RIFF" … "WAVE"
   );
 }
 
