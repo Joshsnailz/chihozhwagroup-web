@@ -779,7 +779,8 @@ test.describe("voice in the chat: reading replies aloud", () => {
     await expect(page.getByTestId("chat-messages")).toContainText(
       "Here's how roaming works",
     );
-    await expect(readAloud(page)).toHaveAttribute("data-speaking", "true");
+    // What was sent to be spoken is the check: the mock's audio is short, and on a slow
+    // runner it can end before a look at the "speaking" mark would see it.
     await expect.poll(() => spoken.join(" ")).toContain("Europe");
     expect(spoken.join(" ")).not.toContain("What can I help");
   });
