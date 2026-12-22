@@ -9,6 +9,8 @@ interface Item {
   cancel: AbortController;
   asked: boolean;
   audio: Blob | null;
+  /** Milliseconds the speech took to fetch, once it has arrived. */
+  fetchMs: number | null;
 }
 
 interface Options {
@@ -17,6 +19,8 @@ interface Options {
   onSpeaking: (speaking: boolean) => void;
   /** A piece of the reply `key` could not be fetched or played. */
   onFailed: (key: string, error: unknown) => void;
+  /** A piece has started to play; `fetchMs` is how long its speech took to fetch. */
+  onPlaying?: (key: string, index: number, fetchMs: number | null, text: string) => void;
 }
 
 let shared: HTMLAudioElement | null = null;
@@ -24,23 +28,6 @@ let shared: HTMLAudioElement | null = null;
 /** The one audio element replies are played on. A click has to unlock this same element. */
 export function speechAudio() {
   return (shared ??= new Audio());
-}
-
-/**
- * Play a moment of silence on that element. Call it from the click that sends
- * a message, including one that opens the chat: the element does not exist in
- * the dialog until React has rendered, and a later play() is then allowed.
- */
-export function unlockSpeech() {
-  const element = speechAudio();
-  const url = URL.createObjectURL(
-    new Blob([silentWav(0.05)], { type: "audio/wav" }),
-  );
-  element.src = url;
-  element
-    .play()
-    .catch(() => {})
-    .finally(() => URL.revokeObjectURL(url));
 }
 
 /**
@@ -55,6 +42,7 @@ export class SpeechQueue {
   private playing: Item | null = null;
   private fetching = false;
   private woken = false;
+  private held = false;
 
   constructor(private readonly options: Options) {}
 
@@ -66,6 +54,7 @@ export class SpeechQueue {
       cancel: new AbortController(),
       asked: false,
       audio: null,
+      fetchMs: null,
     });
     this.pump();
   }
@@ -78,6 +67,15 @@ export class SpeechQueue {
   /** Stops at once and forgets everything waiting. */
   clear() {
     this.drop(() => true);
+  }
+
+  /**
+   * While held, nothing new starts to play; what is waiting is kept and
+   * plays once the hold is lifted.
+   */
+  hold(on: boolean) {
+    this.held = on;
+    this.pump();
   }
 
   /**
@@ -114,9 +112,9 @@ export class SpeechQueue {
 
   private pump() {
     const head = this.items[0];
-    this.options.onSpeaking(Boolean(head));
+    this.options.onSpeaking(Boolean(head) && (Boolean(this.playing) || !this.held));
     if (!head) return;
-    if (!this.playing && head.audio) this.play(head);
+    if (!this.playing && !this.held && head.audio) this.play(head);
     if (this.fetching) return;
     // The head first; the one after it only once the head has its speech.
     const next = this.items.slice(0, 2).find((item) => !item.asked);
@@ -126,11 +124,13 @@ export class SpeechQueue {
   private async ask(item: Item) {
     item.asked = true;
     this.fetching = true;
+    const askedAt = performance.now();
     try {
       item.audio = await this.options.fetchSpeech(
         item.text,
         item.cancel.signal,
       );
+      item.fetchMs = performance.now() - askedAt;
     } catch (error) {
       this.fetching = false;
       if (item.cancel.signal.aborted) this.pump();
@@ -149,7 +149,13 @@ export class SpeechQueue {
     element.onended = () => this.finished(item);
     element.onerror = () => this.failed(item, element.error);
     element.src = this.url;
-    element.play().catch((error) => this.failed(item, error));
+    element
+      .play()
+      .then(() => {
+        if (this.playing === item)
+          this.options.onPlaying?.(item.key, item.index, item.fetchMs, item.text);
+      })
+      .catch((error) => this.failed(item, error));
   }
 
   private finished(item: Item) {

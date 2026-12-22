@@ -20,7 +20,7 @@ export function hostAllowed(host: string | null, port: string | undefined): bool
   return allowedHosts(port).has(host.toLowerCase());
 }
 
-export type VoiceRoute = "status" | "transcribe" | "speak" | "unknown";
+export type VoiceRoute = "status" | "warm" | "transcribe" | "speak" | "unknown";
 
 /**
  * Which voice route a path is, or null when it is not one. The path is read
@@ -36,6 +36,8 @@ export function voiceRoute(pathname: string): VoiceRoute | null {
   }
   path = path.replace(/\/+$/, "");
   if (path === "/api/voice") return "status";
+  if (path === "/api/voice/warm") return "warm";
+  if (path.startsWith("/api/voice/")) return "unknown";
   const match = /^\/api\/chat\/sessions\/[^/]+\/voice(?:\/(.*))?$/.exec(path);
   if (!match) return null;
   return match[1] === "transcribe" || match[1] === "speak" ? match[1] : "unknown";
@@ -50,7 +52,7 @@ export interface Refusal {
 
 /**
  * The checks made on a voice request before it is passed on: the route is
- * one of the three, the method is the route's, and a recording says how long
+ * one of the four, the method is the route's, and a recording says how long
  * it is and is no more than MAX_AUDIO_BYTES. Returns null when it may pass.
  */
 export function voiceRefusal(

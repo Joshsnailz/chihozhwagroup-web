@@ -7,16 +7,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SpeechQueue } from "./speech-queue";
 import type { ChatMessage } from "./use-chat";
 
-export const READ_ALOUD_KEY = "cg_chat_read_aloud";
-
-export function readAloudRemembered() {
-  try {
-    return localStorage.getItem(READ_ALOUD_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 interface Reading {
   feed: SentenceFeed;
   /** Sentences of this reply handed to the queue so far. */
@@ -24,12 +14,12 @@ interface Reading {
 }
 
 /**
- * Reads the assistant's replies aloud while the switch is on.
+ * Reads the assistant's replies aloud while the voice chat is on.
  *
  * Only the reply text is ever spoken, sentence by sentence as it arrives:
  * cards, buttons and status lines are not part of it. A reply is read only
- * if it began while the chat was open with the switch on, so reopening the
- * chat or restoring a conversation reads nothing back.
+ * if it began while the voice chat was on, so a reply already on the screen
+ * is not read back.
  */
 export function useReadAloud({
   available,
@@ -37,6 +27,8 @@ export function useReadAloud({
   messages,
   maxCharacters,
   onUnavailable,
+  on,
+  onPlaying,
 }: {
   available: boolean;
   sessionId: string | null;
@@ -44,16 +36,21 @@ export function useReadAloud({
   maxCharacters: number;
   /** The API said voice is not set up (503). */
   onUnavailable: () => void;
+  /** The voice chat is on. */
+  on: boolean;
+  /** A sentence (`text`, as spoken) of reply `messageId` has started to play. */
+  onPlaying?: (messageId: string, index: number, fetchMs: number | null, text: string) => void;
 }) {
-  const [enabled, setEnabledState] = useState(readAloudRemembered);
   const [speaking, setSpeaking] = useState(false);
-  const active = enabled && available;
+  const active = on && available;
 
   const sessionRef = useRef(sessionId);
   const unavailableRef = useRef(onUnavailable);
+  const playingRef = useRef(onPlaying);
   useEffect(() => {
     unavailableRef.current = onUnavailable;
-  }, [onUnavailable]);
+    playingRef.current = onPlaying;
+  }, [onUnavailable, onPlaying]);
   const queueRef = useRef<SpeechQueue | null>(null);
   const reading = useRef(new Map<string, Reading>());
   const seen = useRef<{ session: string | null; ids: Set<string> }>({
@@ -70,6 +67,8 @@ export function useReadAloud({
           return speak(id, text, signal);
         },
         onSpeaking: setSpeaking,
+        onPlaying: (key, index, fetchMs, text) =>
+          playingRef.current?.(key, index, fetchMs, text),
         // The words are still on the screen; the rest of that reply is not
         // read, and nothing is said about it. The next reply is tried again
         // unless the API says voice is not set up.
@@ -142,30 +141,16 @@ export function useReadAloud({
   // Closing the chat stops the reading.
   useEffect(() => stop, [stop]);
 
-  const setEnabled = useCallback(
-    (next: boolean) => {
-      setEnabledState(next);
-      try {
-        localStorage.setItem(READ_ALOUD_KEY, next ? "1" : "0");
-      } catch {
-        // Private browsing: the choice lasts until the page is closed.
-      }
-      if (next) queue().wake();
-      else stop();
-    },
-    [queue, stop],
-  );
+  /** Keeps the next sentence from starting to play (`true`), or lets it (`false`). */
+  const hold = useCallback((on: boolean) => queue().hold(on), [queue]);
 
-  /** Call when the customer sends a message, so that the reply can be heard. */
-  const wake = useCallback(() => {
-    if (active) queue().wake();
-  }, [active, queue]);
+  /** Call from the click that starts the voice chat, so that replies can be heard. */
+  const prime = useCallback(() => queue().wake(), [queue]);
 
   return {
-    enabled: active,
     speaking: active && speaking,
-    setEnabled,
     stop,
-    wake,
+    hold,
+    prime,
   };
 }

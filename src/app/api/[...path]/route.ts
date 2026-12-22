@@ -164,6 +164,11 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const path = (await ctx.params).path;
   const [area, resource, id, sub, cid] = path;
 
+  // Starting the speech-to-text engine: nothing to start in the mock.
+  if (area === "voice" && resource === "warm" && path.length === 2) {
+    return NextResponse.json({ warming: true }, { status: 202, headers: NO_STORE });
+  }
+
   if (area === "chat" && resource === "sessions") {
     if (!id) return NextResponse.json(createMockSession());
     if (sub === "messages") {

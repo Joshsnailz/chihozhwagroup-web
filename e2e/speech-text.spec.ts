@@ -115,6 +115,8 @@ test.describe("checks on a voice request", () => {
   test("the three routes are told apart from everything else", () => {
     expect(voiceRoute("/api/voice")).toBe("status");
     expect(voiceRoute("/api/voice/")).toBe("status");
+    expect(voiceRoute("/api/voice/warm")).toBe("warm");
+    expect(voiceRoute("/api/voice/other")).toBe("unknown");
     expect(voiceRoute("/api/chat/sessions/abc/voice/transcribe")).toBe("transcribe");
     expect(voiceRoute("/api/chat/sessions/abc/voice/speak")).toBe("speak");
     expect(voiceRoute("/api/chat/sessions/abc/%76oice/%73peak")).toBe("speak");
@@ -132,6 +134,8 @@ test.describe("checks on a voice request", () => {
     expect(voiceRefusal("status", "GET", null)).toBeNull();
     expect(voiceRefusal("status", "POST", null)).toMatchObject({ status: 405, allow: "GET" });
     expect(voiceRefusal("speak", "POST", null)).toBeNull();
+    expect(voiceRefusal("warm", "POST", null)).toBeNull();
+    expect(voiceRefusal("warm", "GET", null)).toMatchObject({ status: 405, allow: "POST" });
     expect(voiceRefusal("speak", "GET", null)).toMatchObject({ status: 405, allow: "POST" });
     expect(voiceRefusal("unknown", "POST", "10")).toMatchObject({ status: 404 });
 

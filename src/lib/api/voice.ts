@@ -8,9 +8,24 @@ export function getVoiceStatus(signal?: AbortSignal) {
 }
 
 /**
+ * Asks the API to start its speech-to-text engine, so that the first thing
+ * the customer says is not kept waiting for it to load. Sent once when the
+ * chat opens with speech-to-text available. Any failure is ignored: an older
+ * back end without the route answers 404, and the voice chat still works,
+ * only the first turn is slower.
+ */
+export async function warmVoice(signal?: AbortSignal) {
+  try {
+    await fetch("/api/voice/warm", { method: "POST", credentials: "same-origin", cache: "no-store", signal });
+  } catch {
+    // Nothing to tell the customer.
+  }
+}
+
+/**
  * Sends a recording to be turned into text. The body is the recording
- * itself, with its own content type. Nothing is sent to the assistant: the
- * customer reads the text and sends it as a message.
+ * itself, with its own content type. Nothing is sent to the assistant from
+ * here: the voice view sends the text as the customer's message itself.
  */
 export function transcribe(sessionId: string, recording: Blob, signal?: AbortSignal) {
   return apiFetch<Transcript>(

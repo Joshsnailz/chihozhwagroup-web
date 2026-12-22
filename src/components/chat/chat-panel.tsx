@@ -3,20 +3,22 @@
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { AlertIcon, RegenerateIcon, SpeakerIcon, SpeakerOffIcon, XIcon } from "@/icons";
+import { AlertIcon, RegenerateIcon, XIcon } from "@/icons";
 import type { VoiceStatus } from "@/lib/api/types";
-import { getVoiceStatus } from "@/lib/api/voice";
+import { getVoiceStatus, warmVoice } from "@/lib/api/voice";
 import { DEFAULT_MAX_AUDIO_SECONDS, DEFAULT_MAX_SPEAK_CHARACTERS } from "@/lib/voice/limits";
+import { canDetectSpeech } from "@/lib/voice/speech-detector";
 import { cn } from "@/utils";
 import { Dialog } from "@base-ui/react/dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmationCard, HandOverCard } from "./cards";
-import { Composer, MAX_LENGTH, QuickReplies } from "./composer";
+import { Composer, QuickReplies } from "./composer";
 import { MessageBubble } from "./message-bubble";
 import { StatusLine, phaseText } from "./status-line";
 import type { ChatController } from "./use-chat";
 import { useReadAloud } from "./use-read-aloud";
-import { canRecord, useVoiceInput } from "./use-voice-input";
+import { conversationState, useVoiceConversation } from "./use-voice-conversation";
+import { VoiceView } from "./voice-view";
 
 export const QUICK_REPLIES = [
   "Check my bill",
@@ -38,57 +40,88 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
 
   // What the API can do with voice, asked once each time the chat opens.
-  // Until it answers, and if it does not, the chat is typing only.
+  // Until it answers, and if it does not, the chat is typing only. When it
+  // can hear, its speech-to-text engine is started now, while the customer
+  // reads the greeting (the chat model is started by opening the session).
   const [voice, setVoice] = useState<VoiceStatus | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     getVoiceStatus(controller.signal)
-      .then((status) => setVoice(status))
+      .then((status) => {
+        setVoice(status);
+        if (status.speech_to_text) void warmVoice(controller.signal);
+      })
       .catch(() => {});
     return () => controller.abort();
   }, []);
-  const [recordable] = useState(canRecord);
-  // Set when a voice route answers that voice is not set up: the microphone
-  // and the read-aloud switch then stay away until the chat is opened again.
+  const [detectable] = useState(canDetectSpeech);
+  // Set when a voice route answers that voice is not set up: "Talk to Izwi"
+  // then stays away until the chat is opened again.
   const [voiceGone, setVoiceGone] = useState(false);
   const onUnavailable = useCallback(() => setVoiceGone(true), []);
-  // Each half stands on its own flag: one can work without the other.
-  const canListen = Boolean(voice?.speech_to_text) && recordable && !voiceGone;
+  // Talking needs both halves: hearing the customer and reading the replies.
+  const canListen = Boolean(voice?.speech_to_text) && detectable && !voiceGone;
   const canSpeak = Boolean(voice?.text_to_speech) && !voiceGone;
+
+  const maxSeconds = voice?.max_audio_seconds || DEFAULT_MAX_AUDIO_SECONDS;
+
+  // The spoken conversation needs both halves: it hears the customer and
+  // reads the replies.
+  const canTalk = canListen && canSpeak && state.status === "ready";
+  // The reading is set up below and needs the conversation's callback, so the
+  // conversation reaches the reading through this.
+  const stopReadingRef = useRef<() => void>(() => {});
+  const stopReading = useCallback(() => stopReadingRef.current(), []);
+  const holdReadingRef = useRef<(on: boolean) => void>(() => {});
+  const holdReading = useCallback((on: boolean) => holdReadingRef.current(on), []);
+  const sendSpoken = useCallback(
+    (text: string) => {
+      setStickToBottom(true);
+      void send(text);
+    },
+    [send],
+  );
+  const conversation = useVoiceConversation({
+    available: canTalk,
+    sessionId: state.sessionId,
+    busy: state.busy,
+    messages: state.messages,
+    maxSeconds,
+    send: sendSpoken,
+    stopReading,
+    holdReading,
+    onUnavailable,
+  });
 
   const readAloud = useReadAloud({
     available: canSpeak,
     sessionId: state.sessionId,
     messages: state.messages,
     maxCharacters: voice?.max_speak_characters || DEFAULT_MAX_SPEAK_CHARACTERS,
-    onUnavailable,
+    onUnavailable: conversation.unavailable,
+    on: conversation.on,
+    onPlaying: conversation.onPlaying,
   });
+  useEffect(() => {
+    stopReadingRef.current = readAloud.stop;
+    holdReadingRef.current = readAloud.hold;
+  }, [readAloud.stop, readAloud.hold]);
+  const { readingChanged } = conversation;
+  useEffect(() => {
+    readingChanged(readAloud.speaking);
+  }, [readingChanged, readAloud.speaking]);
+  const talking = conversationState(conversation.step, state.busy, readAloud.speaking);
 
-  // The words go into the message box, after anything already typed, for the
-  // customer to read, correct and send.
-  const onTranscript = useCallback(
-    (text: string) => {
-      setDraft((typed) => (typed.trim() ? `${typed.trimEnd()} ${text}` : text).slice(0, MAX_LENGTH));
-      inputRef.current?.focus();
-    },
-    [inputRef],
-  );
-  // The microphone is offered only while the conversation takes messages.
-  const voiceControls = canListen && state.status === "ready";
-  const voiceInput = useVoiceInput({
-    available: voiceControls,
-    sessionId: state.sessionId,
-    maxSeconds: voice?.max_audio_seconds || DEFAULT_MAX_AUDIO_SECONDS,
-    onTranscript,
-    // Speaking over a reply stops it being read.
-    onStart: readAloud.stop,
-    onUnavailable,
-  });
+  // When the voice view gives way to the message box again, the keyboard
+  // goes to the box.
+  const wasTalking = useRef(false);
+  useEffect(() => {
+    if (wasTalking.current && !conversation.on) inputRef.current?.focus();
+    wasTalking.current = conversation.on;
+  }, [conversation.on, inputRef]);
 
   const submit = (text: string) => {
     setStickToBottom(true);
-    voiceInput.dismiss();
-    readAloud.wake();
     void send(text);
   };
 
@@ -101,19 +134,16 @@ export function ChatPanel({
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom) el.scrollTop = el.scrollHeight;
-  }, [state.messages, state.phase, voiceInput.notice, stickToBottom]);
+  }, [state.messages, state.phase, conversation.notice, stickToBottom]);
+
+  const notice = conversation.notice;
 
   // Text for screen readers: whole replies and the current step, not each token.
   const announcement = (() => {
-    if (voiceInput.state === "recording") {
-      return "Recording. Press the microphone button again when you have finished.";
-    }
-    if (voiceInput.state === "transcribing") {
-      return "Turning your recording into text. This can take a while.";
-    }
+    if (talking === "listening") return "Listening. Speak when you're ready.";
+    if (talking === "transcribing") return "Working out what you said.";
     if (state.error) return state.error;
     if (state.busy && state.phase) return phaseText(state.phase, state.phaseTeam);
-    if (voiceInput.heard) return "Your words are in the message box. Check them, then send.";
     if (last?.role === "agent" && !last.streaming) return `Support said: ${last.text}`;
     return "";
   })();
@@ -131,24 +161,6 @@ export function ChatPanel({
             {state.verified ? "Online · details checked" : "Online · we usually reply in seconds"}
           </Dialog.Description>
         </div>
-        {canSpeak && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Read replies aloud"
-            aria-pressed={readAloud.enabled}
-            title="Read replies aloud"
-            onClick={() => readAloud.setEnabled(!readAloud.enabled)}
-            data-testid="read-aloud-toggle"
-            data-speaking={readAloud.speaking ? "true" : undefined}
-            className={cn(
-              "text-gray-500",
-              readAloud.enabled && "bg-brand-50 text-brand-600 hover:bg-brand-100 hover:text-brand-700",
-            )}
-          >
-            {readAloud.enabled ? <SpeakerIcon className="size-4" /> : <SpeakerOffIcon className="size-4" />}
-          </Button>
-        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -221,47 +233,56 @@ export function ChatPanel({
           </div>
         )}
 
-        {voiceInput.notice && state.status === "ready" && (
+        {notice && state.status === "ready" && (
           <div
-            role={voiceInput.notice.tone === "error" ? "alert" : "status"}
+            role={notice.tone === "error" ? "alert" : "status"}
             className={cn(
               "mt-3 flex items-start gap-2 rounded-xl border p-3 text-sm",
-              voiceInput.notice.tone === "error"
+              notice.tone === "error"
                 ? "border-red-200 bg-red-50 text-red-700"
                 : "border-gray-200 bg-gray-50 text-gray-700",
             )}
             data-testid="voice-notice"
-            data-tone={voiceInput.notice.tone}
+            data-tone={notice.tone}
           >
             <AlertIcon className="mt-0.5 size-4 shrink-0" />
-            <p className="flex-1">{voiceInput.notice.text}</p>
+            <p className="flex-1">{notice.text}</p>
           </div>
         )}
       </div>
 
-      {state.status === "ready" && !customerHasSpoken && (
-        <QuickReplies options={QUICK_REPLIES} disabled={state.busy} onPick={submit} />
+      {conversation.on ? (
+        // The voice view: typing is off until the voice chat ends.
+        <VoiceView
+          state={talking}
+          caption={conversation.caption}
+          timing={conversation.timing}
+          turns={conversation.turns}
+          onEnd={conversation.end}
+        />
+      ) : (
+        <>
+          {state.status === "ready" && !customerHasSpoken && (
+            <QuickReplies options={QUICK_REPLIES} disabled={state.busy} onPick={submit} />
+          )}
+          <Composer
+            inputRef={inputRef}
+            disabled={state.status !== "ready" || state.busy}
+            value={draft}
+            onValueChange={setDraft}
+            onSend={submit}
+            onTalk={
+              canTalk
+                ? () => {
+                    // From this click, so that the replies can be heard.
+                    readAloud.prime();
+                    void conversation.start();
+                  }
+                : undefined
+            }
+          />
+        </>
       )}
-
-      <Composer
-        inputRef={inputRef}
-        disabled={state.status !== "ready" || state.busy}
-        value={draft}
-        onValueChange={setDraft}
-        onSend={submit}
-        voice={
-          voiceControls
-            ? {
-                state: voiceInput.state,
-                seconds: voiceInput.seconds,
-                maxSeconds: voiceInput.limit,
-                onStart: () => void voiceInput.start(),
-                onStop: voiceInput.stop,
-                onCancel: voiceInput.cancel,
-              }
-            : undefined
-        }
-      />
       <p className="bg-white px-4 pb-2 text-center text-[11px] text-gray-400">
         Replies are written by an automated assistant and may contain mistakes.
       </p>
