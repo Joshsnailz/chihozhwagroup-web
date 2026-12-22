@@ -1,4 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
+
+/** Opens the chat and waits for the greeting: nothing is sent before the conversation has started. */
+async function openChat(page: Page) {
+  await page.goto("/help");
+  await page.getByTestId("chat-launcher").click();
+  await expect(page.getByTestId("chat-messages")).toContainText("What can I help you with today?");
+}
+
+/**
+ * Waits for the latest reply to hold `text` and to be complete. The chat does
+ * not send while a reply is still arriving, so a test that types its next
+ * message on the first words alone can lose it.
+ */
+async function replyFinished(page: Page, text: string) {
+  const reply = page.getByTestId("chat-messages").locator('li[data-role="agent"]').last();
+  await expect(reply).toContainText(text);
+  await expect(reply).not.toHaveAttribute("data-streaming", "true");
+}
 
 test.describe("help page chat", () => {
   test("opens with a greeting, streams a reply and asks to approve a change", async ({ page }) => {
@@ -27,7 +45,7 @@ test.describe("help page chat", () => {
     await page.keyboard.type("12/03/1985, SW1A 1AA");
     await expect(page.locator("#chat-input")).toHaveValue("Jane Doe\n12/03/1985, SW1A 1AA");
     await page.keyboard.press("Enter");
-    await expect(messages).toContainText("you're verified");
+    await replyFinished(page, "you're verified");
 
     // A change to the account needs the customer's approval.
     await page.locator("#chat-input").fill("Please turn on roaming");
@@ -48,12 +66,11 @@ test.describe("help page chat", () => {
   });
 
   test("a change the back end refuses shows its reply, not the button pressed", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     const messages = page.getByTestId("chat-messages");
     await page.locator("#chat-input").fill("Jane Doe, 12/03/1985, SW1A 1AA");
     await page.keyboard.press("Enter");
-    await expect(messages).toContainText("you're verified");
+    await replyFinished(page, "you're verified");
 
     await page.locator("#chat-input").fill("refuse-test");
     await page.keyboard.press("Enter");
@@ -66,8 +83,7 @@ test.describe("help page chat", () => {
   });
 
   test("a reset withdraws the streamed words and the reply is written again", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     const reply = page.getByTestId("chat-messages").locator('li[data-role="agent"]').last();
     await page.locator("#chat-input").fill("reset-test");
     await page.keyboard.press("Enter");
@@ -85,8 +101,7 @@ test.describe("help page chat", () => {
   });
 
   test("markup in a reply is not rendered as live HTML, an image or an outside link", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     const reply = page.getByTestId("chat-messages").locator('li[data-role="agent"]').last();
     await page.locator("#chat-input").fill("markup-test");
     await page.keyboard.press("Enter");
@@ -113,12 +128,11 @@ test.describe("help page chat", () => {
   });
 
   test("a change decided after a new conversation starts stays out of it", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     const messages = page.getByTestId("chat-messages");
     await page.locator("#chat-input").fill("Jane Doe, 12/03/1985, SW1A 1AA");
     await page.keyboard.press("Enter");
-    await expect(messages).toContainText("you're verified");
+    await replyFinished(page, "you're verified");
     await page.locator("#chat-input").fill("Please turn on roaming");
     await page.keyboard.press("Enter");
     const card = page.getByTestId("confirmation-card");
@@ -145,8 +159,7 @@ test.describe("help page chat", () => {
   });
 
   test("shows a hand-over and keeps the conversation after a reload", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     await page.getByRole("button", { name: "Talk to a person" }).click();
     await expect(page.getByTestId("handover-card")).toContainText("customer care team");
 
@@ -156,8 +169,7 @@ test.describe("help page chat", () => {
   });
 
   test("shows an error and lets the customer try again", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     await page.locator("#chat-input").fill("error-test");
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("chat-error")).toBeVisible();
@@ -165,16 +177,14 @@ test.describe("help page chat", () => {
   });
 
   test("Escape closes the chat", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     await expect(page.getByTestId("chat-dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("chat-dialog")).toBeHidden();
   });
 
   test("fills the screen on a phone @phone", async ({ page }) => {
-    await page.goto("/help");
-    await page.getByTestId("chat-launcher").click();
+    await openChat(page);
     const viewport = page.viewportSize();
     // Wait out the opening transition before measuring.
     await expect(async () => {
