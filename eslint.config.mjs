@@ -23,6 +23,8 @@ const eslintConfig = defineConfig([
       // Playwright output.
       "playwright-report/**",
       "test-results/**",
+      // The speech detector's files, copied from node_modules.
+      "public/vad/**",
     ],
   },
 ]);

@@ -5,9 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { ChatPanel } from "./chat-panel";
 import { onOpenChat } from "./open-chat";
-import { unlockSpeech } from "./speech-queue";
 import { useChat } from "./use-chat";
-import { readAloudRemembered } from "./use-read-aloud";
 
 /**
  * The chat bubble in the bottom-right corner and the chat window it opens.
@@ -32,9 +30,6 @@ export function ChatWidget() {
   useEffect(
     () =>
       onOpenChat((prompt) => {
-        // The dialog is not mounted yet, so its player does not exist on this
-        // click. Unlock the element the player will use, or the reply is silent.
-        if (prompt && readAloudRemembered()) unlockSpeech();
         setOpen(true);
         void start();
         if (prompt) {

@@ -1,6 +1,6 @@
 import { IconProps } from ".";
 
-export function MicrophoneIcon(props: IconProps) {
+export function WaveformIcon(props: IconProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -14,8 +14,7 @@ export function MicrophoneIcon(props: IconProps) {
       strokeLinejoin="round"
       {...props}
     >
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M9 21h6" />
+      <path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4" />
     </svg>
   );
 }
